@@ -104,7 +104,7 @@ export const SITE = {
    * `publicKey` / `revoked` only matter for cards issued from the Guest List page (#/admin).
    */
   rsvp: {
-    deadline: '15 December 2026', // leave empty to hide
+    deadline: '29 December 2026', // leave empty to hide
     // Paste the public key from the Guest List page here (see RSVP-SETUP.md). null = cards cannot be verified yet.
     publicKey: {
       kty: 'EC',
@@ -424,7 +424,7 @@ And soon, the girl I found on Instagram will become the woman I get to call my w
     },
     {
       q: 'How do I RSVP?',
-      a: 'Use the RSVP page on this site, or call either of the family contacts listed below. Choose whether you are bringing anyone (up to two guests). As soon as you send your RSVP, your access card appears on screen for you to save. Please RSVP before 15 December 2026.',
+      a: 'Use the RSVP page on this site, or call either of the family contacts listed below. Choose whether you are bringing anyone (up to two guests). As soon as you send your RSVP, your access card appears on screen for you to save. Please RSVP before 29 December 2026.',
     },
     {
       q: 'What is the digital access card?',
@@ -432,7 +432,7 @@ And soon, the girl I found on Instagram will become the woman I get to call my w
     },
     {
       q: 'RSVP Deadline',
-      a: 'Please RSVP before 15 December 2026, else you would not be included in the guest list.',
+      a: 'Please RSVP before 29 December 2026, else you would not be included in the guest list.',
     },
     {
       q: 'I am travelling in. What should I know?',

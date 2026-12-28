@@ -1,16 +1,20 @@
 /**
  * Emails guests their access-card links:  POST /api/send-cards
  *   Authorization: Bearer <ADMIN_PASSWORD>
- *   { recipients: [{ email, name, link, plusOnes }], couple?, date?, deadlineNote? }
+ *   { recipients: [{ email, name, link, plusOnes }], couple?, date?, subject? }
  *
- * Sends through Resend's batch endpoint in one request (up to 100 at a time).
+ * Sends through a Gmail account over SMTP (no custom domain needed).
  * Required server env vars (Vercel > Project > Settings > Environment Variables):
- *   ADMIN_PASSWORD   the same password you use for the Guest List page actions
- *   RESEND_API_KEY   from resend.com (Account > API Keys)
- *   MAIL_FROM        e.g.  Bube & Chubby <rsvp@yourdomain.com>
- *                    (the domain must be verified in Resend to email real guests)
+ *   ADMIN_PASSWORD      the password you type on the Guest List page to send
+ *   GMAIL_USER          the full Gmail address mail is sent from
+ *   GMAIL_APP_PASSWORD  a 16-char App Password (Google Account > Security >
+ *                       2-Step Verification > App passwords). NOT your login password.
+ *
+ * The admin page sends in small batches, so each request stays within the
+ * serverless time limit. Gmail allows ~500 messages a day, plenty here.
  */
 import crypto from 'node:crypto';
+import nodemailer from 'nodemailer';
 import { parseBody, cors } from './_lib.js';
 
 const digest = (v) => crypto.createHash('sha256').update(String(v)).digest();
@@ -44,10 +48,9 @@ export default async function handler(req, res) {
 
   const password = process.env.ADMIN_PASSWORD;
   if (!password) return res.status(503).json({ error: 'ADMIN_PASSWORD is not set on the server yet.' });
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) return res.status(503).json({ error: 'RESEND_API_KEY is not set on the server yet.' });
-  const from = process.env.MAIL_FROM;
-  if (!from) return res.status(503).json({ error: 'MAIL_FROM is not set (e.g. "Bube & Chubby <rsvp@yourdomain.com>"). The domain must be verified in Resend.' });
+  const user = process.env.GMAIL_USER;
+  const pass = process.env.GMAIL_APP_PASSWORD;
+  if (!user || !pass) return res.status(503).json({ error: 'GMAIL_USER and GMAIL_APP_PASSWORD are not set on the server yet.' });
 
   const given = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
   let ok = false;
@@ -59,45 +62,37 @@ export default async function handler(req, res) {
   if (!recipients.length) return res.status(400).json({ error: 'No recipients were given.' });
 
   const meta = { couple: b.couple, date: b.date };
-  const valid = [];
-  const skipped = [];
+  const fromName = String(b.couple || 'Our wedding').replace(/[\r\n"]/g, '');
+  const from = `"${fromName}" <${user}>`;
+  const subject = String(b.subject || `Your access card — ${b.couple || 'our wedding'}`).replace(/[\r\n]/g, ' ').slice(0, 200);
+
+  let transporter;
+  try {
+    transporter = nodemailer.createTransport({
+      service: 'gmail',
+      pool: true,
+      maxConnections: 3,
+      auth: { user, pass },
+    });
+  } catch (e) {
+    return res.status(502).json({ error: `Could not start the mailer: ${e.message}` });
+  }
+
+  const results = [];
   for (const r of recipients) {
     const email = String(r?.email ?? '').trim();
+    const name = String(r?.name ?? '').trim();
     const link = String(r?.link ?? '').trim();
-    if (!EMAIL.test(email) || !link) { skipped.push({ email, name: r?.name, reason: 'missing or invalid email/link' }); continue; }
-    valid.push(r);
-  }
-  if (!valid.length) return res.status(400).json({ error: 'None of the recipients had a valid email address.', skipped });
-
-  const subject = String(b.subject || `Your access card — ${b.couple || 'our wedding'}`).slice(0, 200);
-  const results = [];
-
-  // Resend batch: up to 100 messages per request.
-  for (let i = 0; i < valid.length; i += 100) {
-    const chunk = valid.slice(i, i + 100);
-    const payload = chunk.map((r) => ({
-      from,
-      to: [String(r.email).trim()],
-      subject,
-      html: renderEmail({ name: r.name, link: r.link, plusOnes: Number(r.plusOnes) || 0 }, meta),
-    }));
+    if (!EMAIL.test(email) || !link) { results.push({ email, ok: false, error: 'missing or invalid email/link' }); continue; }
     try {
-      const resp = await fetch('https://api.resend.com/emails/batch', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const text = await resp.text().catch(() => '');
-      if (resp.ok) {
-        chunk.forEach((r) => results.push({ email: r.email, ok: true }));
-      } else {
-        chunk.forEach((r) => results.push({ email: r.email, ok: false, error: `Resend ${resp.status}: ${text.slice(0, 300)}` }));
-      }
+      await transporter.sendMail({ from, to: email, subject, html: renderEmail({ name, link, plusOnes: Number(r.plusOnes) || 0 }, meta) });
+      results.push({ email, ok: true });
     } catch (e) {
-      chunk.forEach((r) => results.push({ email: r.email, ok: false, error: e.message }));
+      results.push({ email, ok: false, error: String(e?.message || e).slice(0, 300) });
     }
   }
+  try { transporter.close(); } catch { /* ignore */ }
 
   const sent = results.filter((r) => r.ok).length;
-  return res.status(200).json({ sent, total: valid.length, skipped, results });
+  return res.status(200).json({ sent, total: recipients.length, results });
 }

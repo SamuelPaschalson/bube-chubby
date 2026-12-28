@@ -196,11 +196,18 @@ export default function Admin() {
       .map((x) => ({ email: x.email, name: x.name, link: passLink(x.token), plusOnes: x.plusOnes || 0 }));
     if (!recipients.length) { setEmailErr('No one in your list has an email address on file. Use the WhatsApp buttons for those guests.'); return; }
     setEmailBusy(true);
+    const meta = { couple: `${SITE.couple.brideShort} & ${SITE.couple.groomShort}`, date: SITE.date.short };
+    const CHUNK = 8; // keep each server call well within the serverless time limit
+    let sent = 0, failed = 0;
     try {
-      const out = await sendCards(emailPw, recipients, { couple: `${SITE.couple.brideShort} & ${SITE.couple.groomShort}`, date: SITE.date.short });
-      const failed = (out.results || []).filter((r) => !r.ok);
-      setEmailMsg(`Emailed ${out.sent} of ${out.total} card${out.total === 1 ? '' : 's'}.${failed.length ? ` ${failed.length} failed — check the addresses and try again.` : ''}`);
-    } catch (err) { setEmailErr(err.message || 'Could not send the emails.'); }
+      for (let i = 0; i < recipients.length; i += CHUNK) {
+        setEmailMsg(`Sending… ${Math.min(i, recipients.length)} of ${recipients.length}`);
+        const out = await sendCards(emailPw, recipients.slice(i, i + CHUNK), meta);
+        sent += out.sent || 0;
+        failed += (out.results || []).filter((r) => !r.ok).length;
+      }
+      setEmailMsg(`Emailed ${sent} of ${recipients.length} card${recipients.length === 1 ? '' : 's'}.${failed ? ` ${failed} failed — check those addresses and try again.` : ''}`);
+    } catch (err) { setEmailErr(`${err.message || 'Could not send the emails.'}${sent ? ` (${sent} were sent before this error.)` : ''}`); }
     setEmailBusy(false);
   };
 

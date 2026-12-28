@@ -58,14 +58,20 @@ The signature stops *fakes*. To stop one real card being *reused* by several peo
 each access code off your guest list (the downloaded CSV) as people arrive.
 
 ### Server env vars for automatic email (Vercel → Settings → Environment Variables)
+Email is sent through a Gmail account over SMTP — no custom domain needed.
+
 | Variable | What it is |
 |---|---|
 | `ADMIN_PASSWORD` | A password you choose; you type it on the admin page to send email. |
-| `RESEND_API_KEY` | From [resend.com](https://resend.com) → API Keys. |
-| `MAIL_FROM` | e.g. `Bube & Chubby <rsvp@yourdomain.com>`. **The domain must be verified in Resend** to email real guests — a plain gmail won't work as the *from* address. |
+| `GMAIL_USER` | The full Gmail address the cards are sent from (e.g. `bubechubby2027@gmail.com`). |
+| `GMAIL_APP_PASSWORD` | A 16-character **App Password**, not your login password. |
+
+**Making the Gmail App Password:** on that Google account, Security → turn on **2-Step
+Verification** → **App passwords** → create one ("Mail"), and paste the 16 characters (no spaces)
+as `GMAIL_APP_PASSWORD`. Gmail allows ~500 emails/day, far more than you need.
 
 Redeploy after adding them. Without these, email returns a clear "not set up" message and you fall
-back to the WhatsApp buttons.
+back to the WhatsApp buttons. The admin page sends in small batches automatically.
 
 ---
 

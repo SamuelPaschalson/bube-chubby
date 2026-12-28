@@ -17,10 +17,62 @@ Settings live in `src/data/site.js` → `rsvp` (`deadline`, `maxPlusOnes`, `form
 
 ---
 
-## Older: signed cards issued from the Guest List page
+---
 
-The `/#/admin` page below still works for cards you issue by hand (for example a guest who calls you),
-and links already sent keep opening on `/#/pass`. It is no longer needed for normal RSVPs.
+## Signed cards for everyone who RSVP'd (bulk issue + entrance verification)
+
+Use this when you want **tamper-proof** cards that staff can verify at the gate, issued for every
+guest already in your Google Form Sheet. It runs from `/#/admin` and `/#/door`.
+
+### If you lost your signing key
+A signing key cannot be recovered (the site only holds the *public* half). If you have no
+`guest-list-backup-*.json` and the original phone's browser is cleared, you must make a **new** key:
+
+1. Open `/#/admin` on the phone you'll use, tap **Create our key**.
+2. Copy the `publicKey: {…}` line it shows and paste it into `src/data/site.js` (inside `rsvp`,
+   replacing the existing `publicKey`), then **redeploy**. The admin banner turns green.
+3. **Download backup** immediately and open it on your partner's phone with **Restore backup**.
+
+> Any cards signed with the *old* key stop verifying. That's fine here because you're re-issuing
+> everyone fresh below.
+
+### Issue cards for everyone at once
+1. In the Google Form responses Sheet: **File → Download → Comma-separated values (.csv)**.
+2. On `/#/admin`, under **Everyone who already RSVP'd**, choose that CSV.
+3. Review the list; untick your own test entries or anyone you don't want. Rows with a dodgy phone
+   number are flagged. Tap **Issue N cards**. Each card reuses the access code already in your Sheet.
+
+### Send the cards
+- **Email (automatic):** fill in your admin password and tap **Email everyone their card**. This
+  emails every guest who gave an email address. Needs the server env vars below.
+- **WhatsApp (one tap each):** for guests with no email, use **Send on WhatsApp** on their row.
+- **Download CSV** gives you every guest with their code and personal card link.
+
+### Verify at the entrance — `/#/door`
+Open `https://YOUR-SITE/#/door` on a phone/tablet at the gate (must be the live https:// site).
+**Scan the QR on the guest's card** (or paste their card link). A genuine card shows **✓ VALID**
+with the name and how many it admits; a forged or edited one shows **✕ INVALID**. Verification runs
+in the browser against the public key — no server, no login.
+
+The signature stops *fakes*. To stop one real card being *reused* by several people, keep ticking
+each access code off your guest list (the downloaded CSV) as people arrive.
+
+### Server env vars for automatic email (Vercel → Settings → Environment Variables)
+| Variable | What it is |
+|---|---|
+| `ADMIN_PASSWORD` | A password you choose; you type it on the admin page to send email. |
+| `RESEND_API_KEY` | From [resend.com](https://resend.com) → API Keys. |
+| `MAIL_FROM` | e.g. `Bube & Chubby <rsvp@yourdomain.com>`. **The domain must be verified in Resend** to email real guests — a plain gmail won't work as the *from* address. |
+
+Redeploy after adding them. Without these, email returns a clear "not set up" message and you fall
+back to the WhatsApp buttons.
+
+---
+
+## Older: signed cards issued one at a time
+
+The `/#/admin` page also issues cards by hand (for a guest who calls you): type their name, number,
+side and how many they're bringing, then **Issue access card** and **Send on WhatsApp**.
 
 
 Everything runs inside the site and on your own phones. Nothing is stored on any server and no outside service is used.

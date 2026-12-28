@@ -6,6 +6,8 @@ import {
   cryptoAvailable, generateKeys, publicFromPrivate, samePublicKey,
   signCard, newCode, decodeRequest, normalizePhone, phoneKey,
 } from '../lib/cards';
+import { parseRsvpRows } from '../lib/rsvpCsv';
+import { sendCards } from '../features/rsvp/passApi';
 
 /**
  * The couple's page. Everything happens in this browser: the private key and the list of
@@ -84,10 +86,23 @@ export default function Admin() {
   const [paste, setPaste] = useState('');
   const [request, setRequest] = useState(null);
   const [pasteErr, setPasteErr] = useState('');
-  const [f, setF] = useState({ name: '', phone: '', side: '' });
+  const [f, setF] = useState({ name: '', phone: '', side: '', plus: '0' });
   const [formErr, setFormErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState('');
+
+  // Bulk issue from the Google Form CSV.
+  const [bulkRows, setBulkRows] = useState(null); // null | parsed[]
+  const [bulkSel, setBulkSel] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkMsg, setBulkMsg] = useState('');
+  const [bulkErr, setBulkErr] = useState('');
+
+  // Emailing cards out.
+  const [emailPw, setEmailPw] = useState('');
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailMsg, setEmailMsg] = useState('');
+  const [emailErr, setEmailErr] = useState('');
 
   useEffect(() => {
     const meta = document.createElement('meta');
@@ -121,11 +136,72 @@ export default function Admin() {
     setBusy(true);
     try {
       const code = newCode();
-      const token = await signCard(priv, { n: name, c: code, s: f.side });
-      saveLedger([{ code, token, name, phone: normalizePhone(f.phone), side: f.side, issuedAt: new Date().toISOString(), revoked: false }, ...ledger]);
-      setF({ name: '', phone: '', side: '' }); setRequest(null); setPaste('');
+      const plusOnes = Number(f.plus) || 0;
+      const token = await signCard(priv, { n: name, c: code, s: f.side, g: plusOnes });
+      saveLedger([{ code, token, name, phone: normalizePhone(f.phone), side: f.side, email: '', plusOnes, issuedAt: new Date().toISOString(), revoked: false }, ...ledger]);
+      setF({ name: '', phone: '', side: '', plus: '0' }); setRequest(null); setPaste('');
     } catch { setFormErr('Could not sign the card. Please try again.'); }
     setBusy(false);
+  };
+
+  /* ---------- bulk issue from the Google Form CSV ---------- */
+  const onBulkFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBulkErr(''); setBulkMsg('');
+    try {
+      const rows = parseRsvpRows(await file.text()).filter((r) => r.attending);
+      if (!rows.length) { setBulkErr('No attending guests were found in that file. Is it the Google Form responses CSV?'); setBulkRows(null); return; }
+      const existing = new Set(ledger.filter((x) => !x.revoked).map((x) => x.code));
+      // Pre-select everyone not already issued.
+      setBulkSel(new Set(rows.map((_, i) => i).filter((i) => !rows[i].code || !existing.has(rows[i].code))));
+      setBulkRows(rows);
+    } catch { setBulkErr('Could not read that file.'); setBulkRows(null); }
+  };
+
+  const toggleBulk = (i) => setBulkSel((prev) => {
+    const next = new Set(prev); next.has(i) ? next.delete(i) : next.add(i); return next;
+  });
+
+  const issueBulk = async () => {
+    if (!bulkRows) return;
+    setBulkBusy(true); setBulkErr(''); setBulkMsg('');
+    try {
+      const have = new Set(ledger.filter((x) => !x.revoked).map((x) => x.code));
+      const added = [];
+      let skipped = 0;
+      for (let i = 0; i < bulkRows.length; i++) {
+        if (!bulkSel.has(i)) continue;
+        const r = bulkRows[i];
+        const code = r.code || newCode();
+        if (have.has(code)) { skipped++; continue; }
+        const token = await signCard(priv, { n: r.name, c: code, s: r.side, g: r.plusOnes || 0 });
+        added.push({ code, token, name: r.name, phone: normalizePhone(r.phone), side: r.side, email: r.email || '', plusOnes: r.plusOnes || 0, issuedAt: new Date().toISOString(), revoked: false });
+        have.add(code);
+      }
+      if (added.length) saveLedger([...added, ...ledger]);
+      setBulkMsg(`${added.length} card${added.length === 1 ? '' : 's'} issued${skipped ? `, ${skipped} already had one` : ''}. They are in your list below.`);
+      setBulkRows(null); setBulkSel(new Set());
+    } catch { setBulkErr('Something went wrong while signing the cards. None were lost — try again.'); }
+    setBulkBusy(false);
+  };
+
+  /* ---------- email everyone their card ---------- */
+  const emailAll = async () => {
+    setEmailErr(''); setEmailMsg('');
+    if (!emailPw) { setEmailErr('Enter your admin password first.'); return; }
+    const recipients = ledger
+      .filter((x) => !x.revoked && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(x.email || '')))
+      .map((x) => ({ email: x.email, name: x.name, link: passLink(x.token), plusOnes: x.plusOnes || 0 }));
+    if (!recipients.length) { setEmailErr('No one in your list has an email address on file. Use the WhatsApp buttons for those guests.'); return; }
+    setEmailBusy(true);
+    try {
+      const out = await sendCards(emailPw, recipients, { couple: `${SITE.couple.brideShort} & ${SITE.couple.groomShort}`, date: SITE.date.short });
+      const failed = (out.results || []).filter((r) => !r.ok);
+      setEmailMsg(`Emailed ${out.sent} of ${out.total} card${out.total === 1 ? '' : 's'}.${failed.length ? ` ${failed.length} failed — check the addresses and try again.` : ''}`);
+    } catch (err) { setEmailErr(err.message || 'Could not send the emails.'); }
+    setEmailBusy(false);
   };
 
   const toggleRevoke = (code) => saveLedger(ledger.map((x) => (x.code === code ? { ...x, revoked: !x.revoked } : x)));
@@ -138,8 +214,8 @@ export default function Admin() {
     saveLedger(Array.isArray(data.ledger) ? data.ledger : []);
   };
   const csv = () => {
-    const head = ['Name', 'Whose guest', 'Phone', 'Access code', 'Status', 'Issued'];
-    const rows = ledger.map((x) => [x.name, x.side, x.phone, x.code, x.revoked ? 'revoked' : 'valid', x.issuedAt]);
+    const head = ['Name', 'Whose guest', 'Phone', 'Email', 'Admits', 'Access code', 'Status', 'Card link', 'Issued'];
+    const rows = ledger.map((x) => [x.name, x.side, x.phone, x.email || '', (x.plusOnes || 0) + 1, x.code, x.revoked ? 'revoked' : 'valid', passLink(x.token), x.issuedAt]);
     download(`guest-list-${today()}.csv`, 'text/csv;charset=utf-8', '\ufeff' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\n'));
   };
   const forget = () => {
@@ -199,16 +275,69 @@ export default function Admin() {
                     <div className="field"><label htmlFor="g-name">Full name (as it will appear on the card)</label><input id="g-name" name="name" type="text" value={f.name} onChange={set} /></div>
                     <div className="field"><label htmlFor="g-phone">WhatsApp / phone</label><input id="g-phone" name="phone" type="tel" value={f.phone} onChange={set} /></div>
                   </div>
-                  <div className="field">
-                    <label htmlFor="g-side">Whose guest</label>
-                    <select id="g-side" name="side" value={f.side} onChange={set}>
-                      <option value="">Select one</option>
-                      {SITE.rsvp.form.guestOfOptions.map((o) => <option key={o}>{o}</option>)}
-                    </select>
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor="g-side">Whose guest</label>
+                      <select id="g-side" name="side" value={f.side} onChange={set}>
+                        <option value="">Select one</option>
+                        {SITE.rsvp.form.guestOfOptions.map((o) => <option key={o}>{o}</option>)}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="g-plus">Bringing</label>
+                      <select id="g-plus" name="plus" value={f.plus} onChange={set}>
+                        <option value="0">Just them</option>
+                        <option value="1">Plus one</option>
+                        <option value="2">Plus two</option>
+                      </select>
+                    </div>
                   </div>
                   {formErr && <p className="form-error is-shown" role="alert" style={{ display: 'block' }}>{formErr}</p>}
                   <button className="btn" type="submit" disabled={busy}>{busy ? 'Signing…' : 'Issue access card'}</button>
                 </form>
+              </div>
+
+              <div className="card admin-issue">
+                <p className="eyebrow">Everyone who already RSVP&rsquo;d</p>
+                <p style={{ marginTop: 6 }}>Upload the Google Form responses CSV (in the responses Sheet: <b>File → Download → Comma-separated values</b>). Each attending guest gets a signed card, reusing the access code already in the Sheet. Review the list and untick anyone you don&rsquo;t want (for example your own test entries) before issuing.</p>
+                <div className="admin-row-actions" style={{ marginTop: 16 }}>
+                  <label className="btn btn--ghost" style={{ cursor: 'pointer' }}>
+                    Choose CSV file
+                    <input type="file" accept=".csv,text/csv" onChange={onBulkFile} style={{ display: 'none' }} />
+                  </label>
+                </div>
+                {bulkErr && <p className="form-error is-shown" style={{ display: 'block' }}>{bulkErr}</p>}
+                {bulkMsg && <p className="admin-ok">{bulkMsg}</p>}
+
+                {bulkRows && (
+                  <>
+                    <div className="admin-bar" style={{ marginTop: 18 }}>
+                      <p className="eyebrow" style={{ margin: 0 }}>{bulkSel.size} of {bulkRows.length} selected</p>
+                      <div className="admin-row-actions">
+                        <button className="btn btn--ghost btn--sm" type="button" onClick={() => setBulkSel(new Set(bulkRows.map((_, i) => i)))}>Select all</button>
+                        <button className="btn btn--ghost btn--sm" type="button" onClick={() => setBulkSel(new Set())}>Select none</button>
+                      </div>
+                    </div>
+                    <ul className="admin-list" style={{ marginTop: 10 }}>
+                      {bulkRows.map((r, i) => (
+                        <li key={`${r.code || r.name}-${i}`} className="admin-row is-approved">
+                          <label className="admin-row__main" style={{ cursor: 'pointer', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+                            <input type="checkbox" checked={bulkSel.has(i)} onChange={() => toggleBulk(i)} style={{ marginTop: 5 }} />
+                            <span>
+                              <span className="admin-row__name">{r.name}{r.plusOnes ? <span className="chip chip--soft">+{r.plusOnes}</span> : null}</span>
+                              <span className="admin-row__meta" style={{ display: 'block' }}>{r.side || 'No side'} · {r.phone || 'no phone'}{r.email ? ` · ${r.email}` : ' · no email'}</span>
+                              <span className="admin-row__code">{r.code || 'new code'}</span>
+                              {!r.phoneOk && <span className="form-error is-shown" style={{ display: 'block', marginTop: 4 }}>Check this phone number — it may not work for WhatsApp.</span>}
+                            </span>
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                    <button className="btn" type="button" onClick={issueBulk} disabled={bulkBusy || !bulkSel.size} style={{ marginTop: 14 }}>
+                      {bulkBusy ? 'Signing…' : `Issue ${bulkSel.size} card${bulkSel.size === 1 ? '' : 's'}`}
+                    </button>
+                  </>
+                )}
               </div>
 
               <div className="admin-stats" role="list" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
@@ -248,6 +377,18 @@ export default function Admin() {
                   <CopyButton text={revokedSnippet} label="Copy the line" />
                 </div>
               )}
+
+              <div className="card admin-issue">
+                <p className="eyebrow">Send cards by email</p>
+                <p style={{ marginTop: 6 }}>Emails every guest in your list who gave an email address a link to their card. For guests with no email, use the <b>Send on WhatsApp</b> button on their row above. Needs the email service set up on the server (see the setup notes).</p>
+                <div className="field" style={{ marginTop: 14 }}>
+                  <label htmlFor="email-pw">Admin password</label>
+                  <input id="email-pw" type="password" autoComplete="off" value={emailPw} onChange={(e) => setEmailPw(e.target.value)} placeholder="Your server ADMIN_PASSWORD" />
+                </div>
+                {emailErr && <p className="form-error is-shown" style={{ display: 'block' }}>{emailErr}</p>}
+                {emailMsg && <p className="admin-ok">{emailMsg}</p>}
+                <button className="btn" type="button" onClick={emailAll} disabled={emailBusy}>{emailBusy ? 'Sending…' : 'Email everyone their card'}</button>
+              </div>
 
               <div className="admin-tools">
                 <button className="btn btn--ghost" type="button" onClick={backup}>Download backup</button>

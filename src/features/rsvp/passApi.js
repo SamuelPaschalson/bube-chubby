@@ -50,6 +50,27 @@ export async function adminCall(password, body) {
   return data;
 }
 
+/**
+ * Emails guests their access-card links through the server (api/send-cards.js → Resend).
+ * `password` is the ADMIN_PASSWORD set on the server. `recipients` is a list of
+ * { email, name, link, plusOnes }. `meta` carries the couple's names / date for the email body.
+ */
+export async function sendCards(password, recipients, meta = {}) {
+  let res;
+  try {
+    res = await fetch('api/send-cards', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${password}` },
+      body: JSON.stringify({ recipients, ...meta }),
+    });
+  } catch {
+    throw new PassError('We could not reach the server.', 0);
+  }
+  const data = await readJson(res);
+  if (!res.ok) throw new PassError(data.error || `The server replied ${res.status}.`, res.status);
+  return data;
+}
+
 /** Where a guest's pass lives, as a shareable link. */
 export const passLink = (token) => `${window.location.origin}${window.location.pathname}#/pass?t=${token}`;
 

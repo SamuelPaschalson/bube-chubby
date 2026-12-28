@@ -10,6 +10,7 @@ const tokenFromHash = () => {
   const q = (window.location.hash.split('?')[1] || '');
   return new URLSearchParams(q).get('c') || '';
 };
+const passLink = (token) => `${window.location.origin}${window.location.pathname}#/pass?c=${token}`;
 const recall = () => { try { return localStorage.getItem(SAVED) || ''; } catch { return ''; } };
 const remember = (t) => { try { localStorage.setItem(SAVED, t); } catch { /* private mode */ } };
 
@@ -39,7 +40,7 @@ export default function Pass() {
       if (!card) { setState('invalid'); return; }
       if ((SITE.rsvp.revoked || []).includes(card.c)) { setPass({ fullName: card.n }); setState('revoked'); return; }
       remember(token);
-      setPass({ fullName: card.n, guestOf: card.s, code: card.c });
+      setPass({ fullName: card.n, guestOf: card.s, code: card.c, plusOnes: card.g || 0, link: passLink(token) });
       setState('ready');
     })();
     return () => { live = false; };

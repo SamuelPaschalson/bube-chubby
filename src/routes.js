@@ -7,6 +7,7 @@ import GuestGuide from './pages/GuestGuide';
 import Rsvp from './pages/Rsvp';
 import Pass from './pages/Pass';
 import Admin from './pages/Admin';
+import Door from './pages/Door';
 
 /** One list drives the nav, the footer and the router. */
 export const ROUTES = [
@@ -20,6 +21,8 @@ export const ROUTES = [
   // Not in the menu or footer: guests arrive here from their pass link, the couple from their own bookmark.
   { path: '/pass', nav: 'My Pass', title: 'My Access Card', Component: Pass, hidden: true },
   { path: '/admin', nav: 'Guest List', title: 'Guest List', Component: Admin, hidden: true },
+  // Entrance verification, for the couple's gate staff. Not in the menu or footer.
+  { path: '/door', nav: 'Verify', title: 'Verify a Card', Component: Door, hidden: true },
 ];
 export function routeFor(hash) {
   const path = (hash || '').replace(/^#/, '').split('?')[0] || '/';
